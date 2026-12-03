@@ -16,6 +16,7 @@ public class ConfiguracionSeguridad {
     @Bean
     SecurityFilterChain cadenaSeguridad(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(autorizacion -> autorizacion
+                .requestMatchers(HttpMethod.POST, "/interno/reservas").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/inventario", "/api/v1/inventario/**").permitAll()
                 .requestMatchers("/api/v1/inventario/**").hasRole("FARMACEUTICO")
                 .requestMatchers("/actuator/health").permitAll()
