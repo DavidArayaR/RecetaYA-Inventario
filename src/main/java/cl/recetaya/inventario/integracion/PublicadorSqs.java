@@ -16,13 +16,19 @@ public class PublicadorSqs {
     private final SqsClient cliente;
     private final ServicioBandejaSalida bandeja;
     private final String colaResultados;
+    private final String colaDispensacion;
+    private final tools.jackson.databind.ObjectMapper json;
 
     public PublicadorSqs(SqsClient cliente, ServicioBandejaSalida bandeja,
-                        @Value("${recetaya.integracion.sqs.resultados}") String colaResultados) {
+                        @Value("${recetaya.integracion.sqs.resultados}") String colaResultados,
+                        @Value("${RECETAYA_SQS_RESULTADOS_DISPENSACION:}") String colaDispensacion,
+                        tools.jackson.databind.ObjectMapper json) {
         if (colaResultados == null || colaResultados.isBlank()) {
             throw new IllegalArgumentException("Debe configurarse la cola SQS de resultados.");
         }
         this.cliente = cliente;
+        this.colaDispensacion = colaDispensacion;
+        this.json = json;
         this.bandeja = bandeja;
         this.colaResultados = colaResultados;
     }
@@ -31,9 +37,13 @@ public class PublicadorSqs {
     public void publicar() {
         for (MensajePendiente mensaje : bandeja.pendientes()) {
             try {
+                String destino = colaResultados;
+                if (!colaDispensacion.isBlank() && !"RESERVAR".equals(json.readTree(mensaje.contenido()).path("tipoOperacion").asString())) {
+                    destino = colaDispensacion;
+                }
                 SendMessageRequest.Builder solicitud = SendMessageRequest.builder()
-                        .queueUrl(colaResultados).messageBody(mensaje.contenido());
-                if (colaResultados.endsWith(".fifo")) {
+                        .queueUrl(destino).messageBody(mensaje.contenido());
+                if (destino.endsWith(".fifo")) {
                     solicitud.messageGroupId("inventario").messageDeduplicationId(mensaje.id().toString());
                 }
                 cliente.sendMessage(solicitud.build());

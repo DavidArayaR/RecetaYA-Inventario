@@ -1,0 +1,555 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Transform": "AWS::Serverless-2016-10-31",
+  "Parameters": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC::Id"
+    },
+    "Subredes": {
+      "Type": "List<AWS::EC2::Subnet::Id>"
+    },
+    "Nodo": {
+      "Type": "AWS::EC2::Instance::Id"
+    },
+    "GrupoNodo": {
+      "Type": "AWS::EC2::SecurityGroup::Id"
+    },
+    "RolLambda": {
+      "Type": "String",
+      "Description": "ARN del rol existente con confianza Lambda y permisos SQS, Logs, Secrets Manager y execute-api"
+    }
+  },
+  "Resources": {
+    "Solicitudes": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "VisibilityTimeout": 180,
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "ResultadosRecetas": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "VisibilityTimeout": 180,
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "ResultadosDispensacion": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "VisibilityTimeout": 180,
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "GrupoEnlace": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Enlace",
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "GrupoBalanceador": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Balanceador",
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "AccesoBalanceador": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "GrupoBalanceador"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "GrupoEnlace"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 8080,
+        "ToPort": 8083
+      }
+    },
+    "AccesoNodo": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "GrupoNodo"
+        },
+        "SourceSecurityGroupId": {
+          "Ref": "GrupoBalanceador"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 8080,
+        "ToPort": 8083
+      }
+    },
+    "Balanceador": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Scheme": "internal",
+        "Type": "network",
+        "Subnets": {
+          "Ref": "Subredes"
+        },
+        "SecurityGroups": [
+          {
+            "Ref": "GrupoBalanceador"
+          }
+        ]
+      }
+    },
+    "Enlace": {
+      "Type": "AWS::ApiGatewayV2::VpcLink",
+      "Properties": {
+        "Name": "recetaya",
+        "SubnetIds": {
+          "Ref": "Subredes"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "GrupoEnlace"
+          }
+        ]
+      }
+    },
+    "Api": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Properties": {
+        "Name": "RecetaYa",
+        "ProtocolType": "HTTP"
+      }
+    },
+    "Etapa": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "StageName": "$default",
+        "AutoDeploy": true
+      }
+    },
+    "DestinoInventario": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 8080,
+        "Protocol": "TCP",
+        "TargetType": "instance",
+        "Targets": [
+          {
+            "Id": {
+              "Ref": "Nodo"
+            }
+          }
+        ]
+      }
+    },
+    "PuertoInventario": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Balanceador"
+        },
+        "Port": 8080,
+        "Protocol": "TCP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "DestinoInventario"
+            }
+          }
+        ]
+      }
+    },
+    "IntegracionInventario": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "HTTP_PROXY",
+        "IntegrationMethod": "ANY",
+        "IntegrationUri": {
+          "Ref": "PuertoInventario"
+        },
+        "ConnectionType": "VPC_LINK",
+        "ConnectionId": {
+          "Ref": "Enlace"
+        },
+        "PayloadFormatVersion": "1.0",
+        "RequestParameters": {
+          "overwrite:path": "$request.path"
+        }
+      }
+    },
+    "InventarioRuta0": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/inventario",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionInventario}"
+        }
+      }
+    },
+    "InventarioRuta1": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/inventario/{proxy+}",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionInventario}"
+        }
+      }
+    },
+    "DestinoAuth": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 8081,
+        "Protocol": "TCP",
+        "TargetType": "instance",
+        "Targets": [
+          {
+            "Id": {
+              "Ref": "Nodo"
+            }
+          }
+        ]
+      }
+    },
+    "PuertoAuth": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Balanceador"
+        },
+        "Port": 8081,
+        "Protocol": "TCP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "DestinoAuth"
+            }
+          }
+        ]
+      }
+    },
+    "IntegracionAuth": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "HTTP_PROXY",
+        "IntegrationMethod": "ANY",
+        "IntegrationUri": {
+          "Ref": "PuertoAuth"
+        },
+        "ConnectionType": "VPC_LINK",
+        "ConnectionId": {
+          "Ref": "Enlace"
+        },
+        "PayloadFormatVersion": "1.0",
+        "RequestParameters": {
+          "overwrite:path": "$request.path"
+        }
+      }
+    },
+    "AuthRuta0": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/autenticacion/{proxy+}",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionAuth}"
+        }
+      }
+    },
+    "AuthRuta1": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/auth/login",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionAuth}"
+        }
+      }
+    },
+    "DestinoRecetas": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 8082,
+        "Protocol": "TCP",
+        "TargetType": "instance",
+        "Targets": [
+          {
+            "Id": {
+              "Ref": "Nodo"
+            }
+          }
+        ]
+      }
+    },
+    "PuertoRecetas": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Balanceador"
+        },
+        "Port": 8082,
+        "Protocol": "TCP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "DestinoRecetas"
+            }
+          }
+        ]
+      }
+    },
+    "IntegracionRecetas": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "HTTP_PROXY",
+        "IntegrationMethod": "ANY",
+        "IntegrationUri": {
+          "Ref": "PuertoRecetas"
+        },
+        "ConnectionType": "VPC_LINK",
+        "ConnectionId": {
+          "Ref": "Enlace"
+        },
+        "PayloadFormatVersion": "1.0",
+        "RequestParameters": {
+          "overwrite:path": "$request.path"
+        }
+      }
+    },
+    "RecetasRuta0": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/recetas",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionRecetas}"
+        }
+      }
+    },
+    "RecetasRuta1": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/recetas/{proxy+}",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionRecetas}"
+        }
+      }
+    },
+    "DestinoDispensacion": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 8083,
+        "Protocol": "TCP",
+        "TargetType": "instance",
+        "Targets": [
+          {
+            "Id": {
+              "Ref": "Nodo"
+            }
+          }
+        ]
+      }
+    },
+    "PuertoDispensacion": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Balanceador"
+        },
+        "Port": 8083,
+        "Protocol": "TCP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "DestinoDispensacion"
+            }
+          }
+        ]
+      }
+    },
+    "IntegracionDispensacion": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "HTTP_PROXY",
+        "IntegrationMethod": "ANY",
+        "IntegrationUri": {
+          "Ref": "PuertoDispensacion"
+        },
+        "ConnectionType": "VPC_LINK",
+        "ConnectionId": {
+          "Ref": "Enlace"
+        },
+        "PayloadFormatVersion": "1.0",
+        "RequestParameters": {
+          "overwrite:path": "$request.path"
+        }
+      }
+    },
+    "DispensacionRuta0": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/dispensaciones",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionDispensacion}"
+        }
+      }
+    },
+    "DispensacionRuta1": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "ANY /api/v1/dispensaciones/{proxy+}",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionDispensacion}"
+        }
+      }
+    },
+    "RutaInterna": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "POST /interno/reservas",
+        "AuthorizationType": "AWS_IAM",
+        "Target": {
+          "Fn::Sub": "integrations/${IntegracionInventario}"
+        }
+      }
+    },
+    "ProcesarReserva": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "CodeUri": "lambda/target/lambda-reservas.zip",
+        "Handler": "cl.recetaya.inventario.lambda.ProcesarReserva::handleRequest",
+        "Runtime": "java21",
+        "Timeout": 25,
+        "Environment": {
+          "Variables": {
+            "URL_INVENTARIO": {
+              "Fn::Sub": "${Api.ApiEndpoint}/interno/reservas"
+            },
+            "SECRETO": {
+              "Ref": "ClaveReserva"
+            }
+          }
+        },
+        "Events": {
+          "Reservas": {
+            "Type": "SQS",
+            "Properties": {
+              "Queue": {
+                "Fn::GetAtt": [
+                  "Solicitudes",
+                  "Arn"
+                ]
+              },
+              "BatchSize": 1,
+              "FunctionResponseTypes": [
+                "ReportBatchItemFailures"
+              ]
+            }
+          }
+        },
+        "Role": {
+          "Ref": "RolLambda"
+        }
+      }
+    },
+    "ClaveReserva": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "GenerateSecretString": {
+          "PasswordLength": 48,
+          "ExcludePunctuation": true
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Solicitudes": {
+      "Value": {
+        "Ref": "Solicitudes"
+      }
+    },
+    "ResultadosRecetas": {
+      "Value": {
+        "Ref": "ResultadosRecetas"
+      }
+    },
+    "ResultadosDispensacion": {
+      "Value": {
+        "Ref": "ResultadosDispensacion"
+      }
+    },
+    "Url": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Api",
+          "ApiEndpoint"
+        ]
+      }
+    },
+    "SecretoReserva": {
+      "Value": {
+        "Ref": "ClaveReserva"
+      }
+    }
+  }
+}

@@ -22,7 +22,7 @@ public class MensajeSalida {
     private UUID solicitudId;
 
     @Lob
-    @Column(nullable = false)
+    @Column(nullable = false, length = org.hibernate.Length.LONG32)
     private String contenido;
 
     @Enumerated(EnumType.STRING)
