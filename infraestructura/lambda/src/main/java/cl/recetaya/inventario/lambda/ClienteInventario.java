@@ -49,8 +49,21 @@ final class ClienteInventario implements ProcesarReserva.DestinoReserva {
                 .build()).call();
         try (var cuerpo = respuesta.responseBody().orElse(null)) {
             if (respuesta.httpResponse().statusCode() != 204) {
-                throw new IOException("Inventario no confirmó la operación");
+                throw new RespuestaNoConfirmada(respuesta.httpResponse().statusCode());
             }
+        }
+    }
+
+    static final class RespuestaNoConfirmada extends IOException {
+        private final int estadoHttp;
+
+        RespuestaNoConfirmada(int estadoHttp) {
+            super("Inventario no confirmó la operación");
+            this.estadoHttp = estadoHttp;
+        }
+
+        int obtenerEstadoHttp() {
+            return estadoHttp;
         }
     }
 
