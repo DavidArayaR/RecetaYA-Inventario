@@ -27,8 +27,11 @@ public final class ProcesarReserva implements RequestHandler<SQSEvent, SQSBatchR
             try {
                 destino.enviar(mensaje.getBody());
             } catch (IOException | RuntimeException excepcion) {
+                String motivo = excepcion instanceof ClienteInventario.RespuestaNoConfirmada respuesta
+                        ? "HTTP " + respuesta.obtenerEstadoHttp()
+                        : excepcion.getClass().getSimpleName();
                 REGISTRO.log(System.Logger.Level.WARNING, "Reintento SQS {0}: {1}",
-                        mensaje.getMessageId(), excepcion.getClass().getSimpleName());
+                        mensaje.getMessageId(), motivo);
                 fallidos.add(new SQSBatchResponse.BatchItemFailure(mensaje.getMessageId()));
             }
         }
