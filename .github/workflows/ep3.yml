@@ -85,4 +85,28 @@ jobs:
             printf %s "$clave" | docker secret create clave_reserva -
             unset clave
           fi
-          docker stack deploy --detach=false --with-registry-auth -c docker-compose.yml inventario
+          docker stack deploy --with-registry-auth -c docker-compose.yml inventario
+      - name: Comprobar la nueva versión de Inventario
+        shell: bash
+        run: |
+          set -eu
+          imagen="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          servicio=inventario_inventario
+          for intento in {1..60}; do
+            if docker service ps --no-trunc --filter desired-state=running \
+              --format '{{.Image}}|{{.CurrentState}}' "$servicio" \
+              | awk -F '|' -v imagen="$imagen" '
+                  ($1 == imagen || index($1, imagen "@") == 1) && $2 ~ /^Running / { lista = 1 }
+                  END { exit !lista }
+                '; then
+              if respuesta=$(curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health) \
+                && [[ "$respuesta" == *'"status":"UP"'* ]]; then
+                echo "Inventario UP con la imagen $imagen"
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo "::error::Inventario no respondió UP con la imagen esperada a tiempo."
+          docker service ps --no-trunc "$servicio"
+          exit 1
